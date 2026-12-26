@@ -9,7 +9,7 @@
 
 | 日间 · 首装规划 | 夜间 · 核对方案 |
 | --- | --- |
-| ![日间触控页](https://raw.githubusercontent.com/zus12873/Sheng-MultiBoot/ae6885d6003d6a1c8d51a3566a62f6a15b404dad/docs/planning.png) | ![夜间触控页](https://raw.githubusercontent.com/zus12873/Sheng-MultiBoot/ae6885d6003d6a1c8d51a3566a62f6a15b404dad/docs/review.png) |
+| ![日间触控页](docs/planning.png) | ![夜间触控页](docs/review.png) |
 
 ## 在平板上操作
 
