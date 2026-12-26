@@ -44,10 +44,12 @@ let editing = {systems: [...all], sizes: {}, default: "macos", theme, timeout: 5
 
 async function api(action, body = {}) {
     let response;
+    const raw = action === "geometry";
+    const headers = {"Content-Type":raw?"application/octet-stream":"application/json", "X-Sheng-Session":session};
+    if (raw) headers["X-Sheng-Stock"] = current.source;
     try {
         response = await fetch("/api/" + action, {
-            method:"POST", headers:{"Content-Type":"application/json", "X-Sheng-Session":session},
-            body:JSON.stringify(body), signal:AbortSignal.timeout(12000)
+            method:"POST", headers, body:raw?body:JSON.stringify(body), signal:AbortSignal.timeout(12000)
         });
     } catch {
         throw Error("连接已中断，检查电脑与 USB 后重试。");
@@ -81,6 +83,7 @@ function show(name, step, html) {
     });
     page.innerHTML = html;
     if (moved) {
+        $("#notice").hidden = true;
         window.scrollTo({top:0});
         $("#title")?.focus({preventScroll:true});
     }
@@ -119,8 +122,13 @@ function quantity(key) {
     </div></div>`;
 }
 
+function capacityLabel() {
+    return current.capacity === null ? (current.disk_bytes/1e9).toFixed(2)+" GB · GPT" : current.capacity+" GB";
+}
+
 function renderPlan() {
     const rest = preview.tail[0];
+    const capacities = current.capacity===null ? [0,...current.capacities] : current.capacities;
     const adjustable = ["macos","windows"].filter(x=>x in editing.sizes);
     const reserved = preview.tail.filter(p=>["boot","winpe"].includes(p.owner)).reduce((sum,p)=>sum+p.bytes,0);
     order = editing.systems.concat(all.filter(key=>!editing.systems.includes(key)));
@@ -137,8 +145,8 @@ function renderPlan() {
             ${adjustable.length === 1 ? `<div class="opt"><span>${reserved>2**30?"启动与暂存":"启动分区"}</span><span class="muted">${gib(reserved)}</span></div>` : ""}
           </section>
           <section class="glass panel">
-            <div class="split"><h2>${icon("options")}启动设置</h2></div>
-            <label class="opt">模拟盘容量${options("capacity",current.capacities,current.capacity,v=>v+" GB")}</label>
+            <div class="split"><h2>${icon("options")}启动设置</h2>${btn("geometry","读取 GPT 副本","small")}</div>
+            <label class="opt">模拟盘容量${options("capacity",capacities,current.capacity??0,v=>v?v+" GB":capacityLabel())}</label>
             <label class="opt">自动启动${options("timeout",timeoutChoices,editing.timeout,label)}</label>
             <div class="opt">记住上次启动的系统${toggle("remember","记住上次启动的系统",editing.remember_last)}</div>
           </section>
@@ -155,7 +163,7 @@ function diagram(work) {
     const tail = work.tail;
     const info = {boot:"EFI", winpe:"暂存"};
     return `<section class="panel glass storage">
-        <div class="split"><h2>${icon("disk")}分区布局</h2><span class="muted">${current.capacity} GB · ${28+tail.length} / 32 项</span></div>
+        <div class="split"><h2>${icon("disk")}分区布局</h2><span class="muted">${capacityLabel()} · ${28+tail.length} / 32 项</span></div>
         <div class="bar" aria-hidden="true">${tail.map(p=>`<i data-owner="${p.owner}"></i>`).join("")}</div>
         <div class="legend">${tail.map(p=>`<span><i data-owner="${p.owner}"></i>${info[p.owner] || names[p.owner]} <b>${gib(p.bytes)}</b></span>`).join("")}</div>
         <div class="split bottom"><span class="muted">原 userdata · ${gib(work.stock_bytes)}</span>${btn("layout","查看扇区明细","small")}</div>
@@ -281,7 +289,7 @@ function renderBoot(autoplay=true) {
     const menu = current.result.menu;
     if (autoplay) selected = (menu.remember_last && current.last) || menu.default;
     show("boot", 2, `
-        ${headline("选择启动系统","模拟启动菜单　·　"+current.capacity+" GB")}
+        ${headline("选择启动系统","模拟启动菜单　·　"+capacityLabel())}
         <ul class="os-list">${menu.systems.map(key=>`
           <li class="row glass ${selected===key?"selected":""}">
             <button class="row-label" data-action="select:${key}" aria-pressed="${key===selected}">
@@ -415,6 +423,17 @@ async function execute(key) {
             await change({...editing, sizes:{...editing.sizes,[id]:n}});
             break;
         }
+        case "geometry":
+            modal("读取原厂 GPT 副本", `<p>选择一份 sheng 原厂布局的 gpt_both0.bin 副本。完整备份按实际扇区数演练，ROM 占位模板需选择模拟容量。分区大小会重新计算。</p>
+                <p>仅将选中的 45,056 字节经本地连接交给这台电脑校验。只保存扇区数，不保存原始文件、磁盘标识或分区标识。</p>
+                <p class="muted">无需读取平板磁盘。没有备份可以直接使用模拟容量。</p>
+                <input type="file" id="stock-copy" hidden>`,
+                btn("dismiss","取消","ghost")+btn("choose-copy","选择文件"));
+            break;
+        case "template-capacity":
+            await reflect(await api("capacity",{capacity:Number($("#rom-size").value), source:current.source}));
+            notify("已按原厂模板和所选模拟容量重新规划");
+            break;
         case "capacity":
             await reflect(await api("capacity",{capacity:Number(id), source:current.source}));
             break;
@@ -517,6 +536,7 @@ async function beginHold(button, pointer) {
 document.addEventListener("pointerdown", event=>{
     if (event.isPrimary) consumeRelease = false;
     stopCountdown();
+    $("#notice").hidden = true;
     if (holding && event.pointerId !== holding.pointer) return cancelHold();
     const button = event.target.closest("#hold");
     if (button && event.isPrimary && event.button === 0) {
@@ -555,10 +575,38 @@ document.addEventListener("click", event=>{
         consumeRelease = false;
         return;
     }
-    execute(event.target.closest("[data-action]")?.dataset.action);
+    const action = event.target.closest("[data-action]")?.dataset.action;
+    if (action==="choose-copy") {
+        $("#stock-copy").click();
+        return;
+    }
+    execute(action);
 });
+async function useStock(file) {
+    if (busy || !file || screen!=="plan") return;
+    dialog.close();
+    if (file.size !== 45056) return notify("需要完整的 45,056 字节原厂 GPT 副本");
+    busy = true;
+    try {
+        const result = await api("geometry", file);
+        if (result.template) {
+            modal("原厂 ROM 模板已通过校验", `<p>此表中的 userdata 为零长度占位，不能据此推算平板实际容量。请选择本次演练的模拟容量。</p>
+                <label class="opt">模拟容量<select id="rom-size">${current.capacities.map(n=>`<option value="${n}" ${n===(current.capacity||512)?"selected":""}>${n} GB</option>`).join("")}</select></label>`,
+                btn("dismiss","取消","ghost")+btn("template-capacity","使用此容量"));
+            return;
+        }
+        await reflect(result);
+        notify("已按副本容量创建模拟盘，原始标识未保留");
+    } catch(error) {
+        notify(error.message);
+    } finally {
+        busy = false;
+    }
+}
+
 document.addEventListener("change",event=>{
     const input = event.target;
+    if (input.id==="stock-copy") return useStock(input.files[0]);
     if (input.dataset.size) execute("size:"+input.dataset.size);
     if (["capacity","timeout"].includes(input.id)) execute(input.id+":"+input.value);
 });

@@ -124,6 +124,21 @@ class TransportTests(unittest.TestCase):
                         {"Content-Type":"text/plain"}):
             self.assertEqual(self.request("/api/status", {}, headers)[0], 403)
 
+    def test_binary_route_is_fixed_length_and_scoped(self):
+        from sheng.gpt import factory
+        import uuid
+        source = json.loads(self.request("/api/status", {})[1])["source"]
+        table = factory(256, uuid.uuid4())
+        headers = {"X-Sheng-Stock":source, "Content-Type":"application/octet-stream"}
+        self.assertEqual(self.request("/api/geometry", b"x", headers)[0],409)
+        self.assertEqual(self.request("/api/status", table.pack(), headers)[0],403)
+        self.assertEqual(self.request("/api/geometry", table.pack(), {})[0],403)
+        code, payload = self.request("/api/geometry", table.pack(), headers)
+        self.assertEqual(code, 200)
+        self.assertNotIn(table.uid.hex.encode(), payload)
+        self.assertEqual(json.loads(payload)["disk_bytes"], table.size)
+        self.assertEqual(self.request("/api/geometry", table.pack(), headers)[0],409)
+
     def test_body_filter_and_plan(self):
         status, body = self.request("/api/status", {})
         self.assertEqual(status, 200)

@@ -1,7 +1,7 @@
 // Optional Playwright integration test. Runs an isolated copy with no adb calls.
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {spawn} = require("node:child_process");
+const {spawn,execFileSync} = require("node:child_process");
 const {once} = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -117,6 +117,39 @@ test("touch-only stock install, restart, readback, rollback and session shutdown
         await page.locator('body[data-theme="light"]').waitFor();
     }
     await page.setViewportSize({width:1200,height:800});
+    const fake = execFileSync(process.env.PYTHON || "python3",["-B","-c",
+        "from sheng.gpt import factory; import uuid,sys; sys.stdout.buffer.write(factory(None,uuid.uuid4(),sectors=128584704).pack())"
+    ], {cwd:root});
+    const importStock = async buffer=>{
+        await tap("geometry");
+        const waiting = page.waitForEvent("filechooser");
+        await tap("choose-copy");
+        await (await waiting).setFiles({name:"demo-gpt.bin", mimeType:"application/octet-stream", buffer});
+    };
+    const rejected = page.waitForResponse(r=>r.url().endsWith("/api/geometry") && r.status()===409);
+    await importStock(Buffer.alloc(45056));
+    await rejected;
+    await page.locator("#notice").waitFor();
+    assert.match(await page.locator("#notice").innerText(), /容量|GPT/);
+    // Chromium may additionally log the expected HTTP conflict for the bad file.
+    if (errors.length) {
+        assert.equal(errors.length,1);
+        assert.match(errors.shift(),/409 .Conflict./);
+    }
+    assert.equal(await page.locator("#capacity").inputValue(),"512");
+    const rom = execFileSync(process.env.PYTHON || "python3",["-B","-c",
+        "from tests.test_plan import rom_sample; import sys; sys.stdout.buffer.write(rom_sample())"
+    ], {cwd:source});
+    await importStock(rom);
+    await page.locator("#rom-size").selectOption("1024");
+    await tap("template-capacity");
+    await page.locator('#capacity option[value="1024"][selected]').waitFor({state:"attached"});
+    await importStock(fake);
+    await page.locator('#capacity option[value="0"][selected]').waitFor({state:"attached"});
+    assert.match(await page.locator("#capacity option:checked").innerText(),/526.68 GB/);
+    await page.reload();
+    await checkPhase("plan");
+    assert.equal(await page.locator("#capacity").inputValue(),"0");
     for (const id of ["macos","windows","hyperos"]) {
         await tap("toggle:"+id);
         await page.locator('[data-action="toggle:'+id+'"][aria-checked="false"]').waitFor();

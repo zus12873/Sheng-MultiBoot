@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 
-from .gpt import CAPACITIES, Invalid, digest, factory, require
+from .gpt import CAPACITIES, Invalid, digest, factory, imported_sectors, require
 from .plan import plan
 from .storage import Storage
 from .transaction import Transaction, check_original, make_stock
@@ -45,11 +45,12 @@ class Controller:
         if state is None:
             self._new_disk(512)
             return
-        fields(state, "version", "capacity", "stock", "job")
+        extra = ["sectors"] if state.get("capacity") is None else []
+        fields(state, "version", "capacity", "stock", "job", *extra)
         require(type(state["version"]) is int and state["version"] == 1,
                 "演练记录版本不兼容")
         store.name(state["stock"], "stock")
-        table = factory(state["capacity"], uuid.UUID(hex=state["stock"]))
+        table = factory(state["capacity"], uuid.UUID(hex=state["stock"]), sectors=state.get("sectors"))
         self.table = check_original(store, table)
         self.state = state
         job = state["job"]
@@ -66,10 +67,12 @@ class Controller:
                 except (OSError, ValueError) as e:
                     self.error = failure(e)
 
-    def _new_disk(self, capacity):
+    def _new_disk(self, capacity, *, sectors=None):
         stock = uuid.uuid4().hex
-        table = make_stock(self.store, capacity, stock)
+        table = make_stock(self.store, capacity, stock, sectors=sectors)
         state = dict(version=1, capacity=capacity, stock=stock, job=None)
+        if sectors is not None:
+            state["sectors"] = sectors
         self.store.save(state)
         self.state, self.table = state, table
         self.hold = None
@@ -83,7 +86,7 @@ class Controller:
         job = self.state["job"]
         base = dict(capacity=self.state["capacity"], capacities=list(CAPACITIES),
                     source=digest(self.table.pack()), device="sheng", simulation=True,
-                    stock_bytes=self.table.tail[0].size, error=self.error)
+                    stock_bytes=self.table.tail[0].size, disk_bytes=self.table.size, error=self.error)
         if not job:
             return dict(**base, phase="ready")
         stages = self.tx.stages
@@ -148,6 +151,17 @@ class Controller:
     def _request(self, action, body):
         if action == "status":
             fields(body)
+            return self._status()
+        if action == "geometry":
+            fields(body, "source", "data")
+            self._source(body)
+            sectors = imported_sectors(body["data"])
+            if sectors is None:
+                self.hold = None
+                return {**self._status(), "template": True}
+            old = self.state["stock"]
+            self._new_disk(None, sectors=sectors)
+            self.store.retire(self.store.name(old, "stock"))
             return self._status()
         if action == "capacity":
             fields(body, "source", "capacity")

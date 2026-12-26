@@ -7,7 +7,7 @@ from pathlib import Path
 import secrets
 
 from .controller import failure, fields
-from .gpt import Invalid, require
+from .gpt import BLOCK, Invalid, require
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 ASSETS = {
@@ -62,9 +62,11 @@ class Handler(BaseHTTPRequestHandler):
         return self._reply(200, self.server.assets[file], mime)
 
     def do_POST(self):
+        geometry = self.path == "/api/geometry"
+        content_type = "application/octet-stream" if geometry else "application/json"
         if (not self.path.startswith("/api/") or not self._single("Host", self.server.host)
                 or not self._single("Origin", self.server.origin)
-                or not self._single("Content-Type", "application/json")
+                or not self._single("Content-Type", content_type)
                 or not self._single(SESSION_HEADER, self.server.token)
                 or self.headers.get("Transfer-Encoding") is not None):
             return self._reply(403, {"error": "该会话已失效，请从电脑重新打开"})
@@ -72,11 +74,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             sizes = self.headers.get_all("Content-Length") or []
             require(len(sizes) == 1 and sizes[0].isascii() and sizes[0].isdecimal() and
-                    0 < int(sizes[0]) <= 8192, "请求长度无效")
+                    len(sizes[0]) <= 5, "请求长度无效")
             length = int(sizes[0])
+            require((length == 11 * BLOCK) if geometry else (0 < length <= 8192), "请求长度无效")
             raw = self.rfile.read(length)
             require(len(raw) == length, "请求不完整")
-            body = json.loads(raw.decode(), object_pairs_hook=_unique)
+            if geometry:
+                sources = self.headers.get_all("X-Sheng-Stock") or []
+                require(len(sources) == 1, "缺少模拟盘标识")
+                body = dict(source=sources[0], data=raw)
+            else:
+                body = json.loads(raw.decode(), object_pairs_hook=_unique)
             app = self.server.controller
             if action == "exit":
                 fields(body)

@@ -42,7 +42,19 @@ def digest(data: bytes) -> str:
     return sha256(data).hexdigest()
 
 
-def disk_size(gb: int) -> int:
+def check_size(size):
+    # A trial must be able to exercise even the three-system minimum layout.
+    minimum = (START + 6 + ALIGN)*BLOCK + (32 + 64 + 64 + 1)*GIB
+    require(type(size) is int and size % BLOCK == 0 and minimum <= size <= 1024*GIB,
+            "此容量无法容纳三系统最小布局，或超过 1 TiB 演练上限")
+    return size
+
+
+def disk_size(gb: int | None, *, sectors=None) -> int:
+    if gb is None:
+        require(type(sectors) is int, "缺少已核对的模拟盘几何")
+        return check_size(sectors*BLOCK)
+    require(sectors is None, "不可同时指定模拟容量和自定义扇区数")
     require(type(gb) is int and gb in CAPACITIES, "仅提供 256、512 和 1024 GB 模拟盘")
     return gb * 10**9
 
@@ -135,7 +147,13 @@ class Table:
 
     @classmethod
     def parse(cls, data: bytes, size: int, *, stock=False):
-        require(size % BLOCK == 0 and size // BLOCK > START + 6 and len(data) == 11 * BLOCK,
+        return cls._decode(data, size).validate(stock=stock)
+
+    @classmethod
+    def _decode(cls, data: bytes, size: int):
+        # Header/entry integrity first. Only imported_sectors() may interpret the
+        # exact sheng ROM placeholder. A disk operation always calls validate().
+        require(size % BLOCK == 0 and size // BLOCK >= START + 5 and len(data) == 11 * BLOCK,
                 "磁盘长度或分区表长度异常")
         require(data[:BLOCK] == protective(size), "保护 MBR 或磁盘容量不一致")
         end = size // BLOCK - 1
@@ -161,7 +179,7 @@ class Table:
             except UnicodeError as exc:
                 raise Invalid("分区名称编码无效") from exc
             parts.append(Part(label, kind.hex(), first, last, attrs, UUID(bytes_le=uid)))
-        return cls(size, UUID(bytes_le=disk_id), tuple(parts)).validate(stock=stock)
+        return cls(size, UUID(bytes_le=disk_id), tuple(parts))
 
     def with_tail(self, starts: list[tuple[str, int]]):
         """Retain the first 28 entries, disk GUID and original userdata GUID."""
@@ -176,8 +194,36 @@ class Table:
         return Table(self.size, self.uid, tuple(parts)).validate()
 
 
-def factory(gb: int, disk_id: UUID) -> Table:
+def imported_sectors(data: bytes) -> int | None:
+    """Verify a 4K stock dump. The ROM template has no device-specific capacity."""
+    require(type(data) is bytes and len(data) == 11*BLOCK, "需要完整的 45,056 字节原厂 GPT 副本")
+    last_lba, = struct.unpack_from("<Q", data, BLOCK+32)
+    size = (last_lba+1) * BLOCK
+    # sheng ROM packages use CHS 00:01:00 and the saturated 32-bit protective
+    # length. Accept those exact bytes only on import, never on active trials.
+    vendor_mbr = bytearray(protective((1 << 32) * BLOCK))
+    vendor_mbr[447:450] = bytes((0, 1, 0))
+    vendor = data[:BLOCK] == vendor_mbr
+    if vendor:
+        data = protective(size) + data[BLOCK:]
+    if last_lba == START+4:
+        require(vendor, "原厂模板保护 MBR 不符合预期")
+        template = Table._decode(data, size)
+        require(len(template.parts) == 29 and template.last == START-1 and
+                template.tail[0].first == START and template.tail[0].last == START-1,
+                "原厂 ROM 模板占位异常")
+        # Supply a temporary end only to validate fixed fields, GUIDs and types.
+        # No ROM-derived table can be used as a writable disk or install target.
+        probe = replace(template, size=disk_size(256))
+        replace(probe, parts=probe.parts[:28] + (replace(probe.tail[0], last=probe.last),)).validate(stock=True)
+        return None
+    table = Table.parse(data, check_size(size), stock=True)
+    require(table.pack() == data, "原厂 GPT 含无法识别的字段")
+    return size // BLOCK
+
+
+def factory(gb: int | None, disk_id: UUID, *, sectors=None) -> Table:
     """Make a model of the stock layout. No real GPT dump or device GUIDs."""
-    size = disk_size(gb)
+    size = disk_size(gb, sectors=sectors)
     values = (*FIXED, ("userdata", TYPES["userdata"], START, size // BLOCK - 6, 0))
     return Table(size, disk_id, tuple(Part(*v, uuid5(disk_id, v[0])) for v in values)).validate(stock=True)

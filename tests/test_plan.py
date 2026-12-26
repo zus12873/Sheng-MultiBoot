@@ -4,7 +4,7 @@ import unittest
 import uuid
 import zlib
 
-from sheng.gpt import ALIGN, BLOCK, CAPACITIES, GIB, Invalid, Table, factory
+from sheng.gpt import ALIGN, BLOCK, CAPACITIES, GIB, START, Invalid, Table, factory, imported_sectors
 from sheng.plan import plan
 
 LAYOUTS = {
@@ -28,6 +28,21 @@ def fix_crcs(data):
         struct.pack_into("<I", data, offset + 88, zlib.crc32(data[2*BLOCK:3*BLOCK]))
         struct.pack_into("<I", data, offset + 16, 0)
         struct.pack_into("<I", data, offset + 16, zlib.crc32(data[offset:offset+92]))
+
+
+def rom_sample():
+    """Synthesize the capacity-less ROM placeholder using only public geometry."""
+    data = bytearray(factory(512, uuid.uuid4()).pack())
+    data[448] = 1
+    struct.pack_into("<I", data, 458, 0xffffffff)
+    struct.pack_into("<Q", data, BLOCK+32, START+4)
+    struct.pack_into("<Q", data, 10*BLOCK+24, START+4)
+    struct.pack_into("<Q", data, 10*BLOCK+72, START)
+    for header in (BLOCK, 10*BLOCK):
+        struct.pack_into("<Q", data, header+48, START-1)
+    struct.pack_into("<Q", data, 2*BLOCK+28*128+40, START-1)
+    fix_crcs(data)
+    return bytes(data)
 
 
 class LayoutTests(unittest.TestCase):
@@ -68,6 +83,22 @@ class LayoutTests(unittest.TestCase):
                 for n in (63, 0, -1, False, "96", 64.1, maximum+1, 10**10):
                     with self.assertRaises(Invalid):
                         plan(self.disk, dict(req, sizes={**work.settings["sizes"], key: n}))
+
+    def test_rom_template_is_capacityless_and_never_an_install_target(self):
+        raw = rom_sample()
+        self.assertIsNone(imported_sectors(raw))
+        with self.assertRaises(Invalid):
+            Table.parse(raw, (START+5)*BLOCK, stock=True)
+        for offset in (448, 458, BLOCK+16, 2*BLOCK+128+32, 2*BLOCK+28*128+40, 10*BLOCK+16):
+            data = bytearray(raw)
+            data[offset] ^= 1
+            if 2*BLOCK <= offset < 3*BLOCK:
+                fix_crcs(data)
+            with self.assertRaises(Invalid):
+                imported_sectors(bytes(data))
+        # A populated backup may retain the package MBR.
+        full = self.disk.pack()
+        self.assertEqual(imported_sectors(raw[:BLOCK]+full[BLOCK:]), self.disk.size//BLOCK)
 
     def test_sheng_reference_lbas(self):
         source = factory(512, uuid.uuid4())

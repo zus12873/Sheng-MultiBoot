@@ -43,9 +43,9 @@ def check_original(store: Storage, table: Table, *, deep=False):
     return actual
 
 
-def make_stock(store: Storage, gb: int, identifier: str):
+def make_stock(store: Storage, gb: int | None, identifier: str, *, sectors=None):
     name = store.name(identifier, "stock")
-    table = factory(gb, UUID(hex=identifier))
+    table = factory(gb, UUID(hex=identifier), sectors=sectors)
     with store.new(name) as file:
         sparse(file, table.size)
         for offset, data in sentinels(table):

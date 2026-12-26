@@ -10,7 +10,7 @@ import stat
 import tempfile
 from uuid import UUID
 
-from .gpt import BLOCK, CAPACITIES, Invalid, digest, disk_size, require
+from .gpt import BLOCK, Invalid, check_size, digest, require
 from .plan import canonical
 
 MIB = 1 << 20
@@ -18,7 +18,7 @@ NAMES = re.compile(r"(?:state\.json|session\.lock|[a-f0-9]{32}\.(?:stock|trial|b
 
 
 def sparse(file, size):
-    require(size in {disk_size(gb) for gb in CAPACITIES}, "不允许的模拟盘大小")
+    check_size(size)
     if os.name == "nt":
         import ctypes
         import msvcrt
