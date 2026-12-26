@@ -141,3 +141,55 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(self.request("/api/exit", {})[0], 200)
         self.thread.join(2)
         self.assertFalse(self.thread.is_alive())
+
+
+class CommandTests(unittest.TestCase):
+    """Run start.main with the real HTTP server and a fake, synchronous adb."""
+    def test_tablet_can_request_page_before_activity_returns(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from subprocess import CompletedProcess
+        from urllib.parse import urlsplit
+        import start
+
+        calls = []
+
+        def pretend_adb(argv, **kwargs):
+            self.assertEqual(argv[0], "adb")
+            command = argv[1:]
+            calls.append(command)
+            output = ""
+            if command == ["-d", "get-serialno"]:
+                output = "demo-sheng"
+            elif command[2:] == ["get-state"]:
+                output = "device"
+            elif command[2:] == ["shell","getprop","ro.product.device"]:
+                output = "sheng"
+            elif command[2:4] == ["shell","am"]:
+                url = urlsplit(command[-1])
+                self.assertEqual(url.hostname, "127.0.0.1")
+                headers = {SESSION_HEADER: url.fragment, "Origin": "http://"+url.netloc,
+                           "Content-Type": "application/json"}
+                conn = HTTPConnection(url.netloc, timeout=3)
+                conn.request("GET", "/")
+                self.assertIn(b"Sheng MultiBoot", conn.getresponse().read())
+                conn.request("POST", "/api/status", "{}", headers)
+                state = json.loads(conn.getresponse().read())
+                self.assertTrue(state["usb"] and state["simulation"])
+                conn.request("POST", "/api/exit", "{}", headers)
+                self.assertTrue(json.loads(conn.getresponse().read())["closed"])
+                conn.close()
+            elif command[2:] == ["reverse","--list"]:
+                channel = calls[3][-1]
+                output = f"usb {channel} {channel}"
+            return CompletedProcess(argv, 0, output, "")
+
+        with tempfile.TemporaryDirectory() as root, patch.object(start, "__file__", str(Path(root)/"start.py")), \
+                patch("sys.argv", ["start.py", "--usb"]), patch("subprocess.run", side_effect=pretend_adb), \
+                patch("webbrowser.open", side_effect=AssertionError("no desktop browser")), \
+                redirect_stdout(StringIO()) as log:
+            self.assertEqual(start.main(), 0)
+            self.assertNotIn("demo-sheng", log.getvalue())
+            self.assertNotIn("http://", log.getvalue())
+        self.assertEqual(len(calls), 7)
+        self.assertEqual(calls[-1][2:], ["reverse", "--remove", calls[3][-1]])

@@ -6,6 +6,7 @@ import argparse
 from contextlib import nullcontext
 from pathlib import Path
 import sys
+import threading
 import webbrowser
 
 from sheng.controller import Controller, failure
@@ -27,15 +28,29 @@ def main():
             app = Controller(store)
             try:
                 with TouchServer(app, usb=args.usb) as server:
-                    with tablet(server.server_port, server.url) if args.usb else nullcontext():
-                        if args.usb:
-                            print("已在平板打开首装演练，请保持 USB 连接。", flush=True)
-                        else:
-                            print(server.url, flush=True)
-                            if not args.no_open:
-                                webbrowser.open(server.url)
-                        print("在页面选择「结束会话」或在电脑按 Ctrl+C 退出。", flush=True)
-                        server.serve_forever(poll_interval=0.15)
+                    # Serve before starting the browser. An activity may wait for
+                    # its initial HTTP response before returning from am start -W.
+                    listener = threading.Thread(target=server.serve_forever, args=(0.15,),
+                                                name="sheng-loopback")
+                    listener.start()
+                    try:
+                        bridge = tablet(server.server_port, server.url) if args.usb else nullcontext()
+                        with bridge:
+                            try:
+                                if args.usb:
+                                    print("已在平板打开首装演练，请保持 USB 连接。", flush=True)
+                                else:
+                                    print(server.url, flush=True)
+                                    if not args.no_open:
+                                        webbrowser.open(server.url)
+                                print("在页面选择「结束会话」或在电脑按 Ctrl+C 退出。", flush=True)
+                                while listener.is_alive():
+                                    listener.join(.3)
+                            finally:
+                                app.close()
+                    finally:
+                        server.shutdown()
+                        listener.join()
             finally:
                 app.close()
     except KeyboardInterrupt:
