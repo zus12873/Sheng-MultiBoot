@@ -189,7 +189,7 @@ class Storage:
         try:
             record = json.loads(raw)
             require(raw == canonical(record) and record.keys() == {"data", "sha256"} and
-                    record["sha256"] == digest(canonical(record["data"])), "演练记录摘要异常")
+                    type(record["data"]) is dict and record["sha256"] == digest(canonical(record["data"])), "演练记录摘要异常")
         except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as e:
             raise Invalid("演练记录损坏，已停止加载") from e
         return record["data"]
@@ -200,3 +200,51 @@ class Storage:
                 "不允许移除此文件")
         if self.exists(name):
             self.path(name).unlink()
+
+
+def scan_allocated(file, size, expected):
+    """Check written bytes and zero padding between them without reading sparse holes.
+
+    On filesystems without extent reporting the transaction still verifies every
+    managed write and sentinel individually. Report that distinction to the UI.
+    Call on a separate, read-only stream: lseek changes the descriptor offset.
+    """
+    import errno
+
+    st = os.fstat(file.fileno())
+    require(st.st_size == size, "无法核对模拟盘长度")
+    if not all(hasattr(os, name) for name in ("SEEK_DATA", "SEEK_HOLE", "pread")):
+        return "samples"
+    if hasattr(st, "st_blocks"):
+        require(st.st_blocks * 512 <= 512*MIB, "分配空间超出模拟盘预期，停止写入")
+    offset = scanned = 0
+    fd = file.fileno()
+    windows = sorted(expected)
+    while offset < size:
+        try:
+            begin = os.lseek(fd, offset, os.SEEK_DATA)
+            end = os.lseek(fd, begin, os.SEEK_HOLE)
+        except OSError as error:
+            if error.errno in (errno.EINVAL, errno.ENOTSUP, errno.ENOSYS):
+                return "samples"
+            if error.errno == errno.ENXIO:
+                break
+            raise
+        require(offset <= begin < end <= size, "模拟盘的已分配区段异常")
+        if begin == 0 and end == size:
+            return "samples"  # Some filesystems conservatively return a dense file.
+        scanned += end - begin
+        require(scanned <= 512*MIB, "模拟盘的已分配区段过大")
+        while begin < end:
+            limit = min(begin + 2*MIB, end)
+            wanted = bytearray(limit - begin)
+            for start, data in windows:
+                if start >= limit:
+                    break
+                a, b = max(begin, start), min(limit, start + len(data))
+                if a < b:
+                    wanted[a-begin:b-begin] = data[a-start:b-start]
+            require(os.pread(fd, len(wanted), begin) == wanted, "发现演练窗口以外的数据变化")
+            begin = limit
+        offset = end
+    return "allocated"

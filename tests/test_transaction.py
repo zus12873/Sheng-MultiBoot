@@ -149,6 +149,19 @@ class TransactionTests(unittest.TestCase):
             self.store.path(tx.trial).unlink()
             check_original(self.store, self.stock)
 
+    @unittest.skipUnless(hasattr(os, "SEEK_DATA"), "no filesystem extent support")
+    def test_unplanned_writes_between_sentinels_block_activation(self):
+        tx = self.new()
+        for count in range(len(tx.stages)-1):
+            report = tx.advance(count)
+        if report["scan"] != "allocated":
+            self.skipTest("filesystem does not report allocated ranges")
+        with self.store.open(tx.trial, writable=True) as f:
+            write_at(f, self.stock.part("super").offset + 12345*BLOCK, b"x"*BLOCK)
+        with self.assertRaisesRegex(Invalid, "窗口以外"):
+            tx.advance(count+1)
+        self.assertFalse(self.store.exists(tx.choice))
+
     def test_changed_original_never_writes(self):
         tx = self.new()
         path = self.store.path(self.store.name(self.stock.uid.hex, "stock"))

@@ -12,7 +12,7 @@ from uuid import UUID
 from . import esp, payloads
 from .gpt import BLOCK, GIB, Part, Table, digest, factory, require
 from .plan import Plan, canonical
-from .storage import Storage, durable, read_at, sparse, write_at
+from .storage import Storage, durable, read_at, scan_allocated, sparse, write_at
 
 
 def read_tables(file, size):
@@ -32,12 +32,14 @@ def sentinels(table: Table):
     yield table.tail[0].offset + 8*BLOCK, payloads.marker("old userdata sample", table.uid.hex)
 
 
-def check_original(store: Storage, table: Table):
+def check_original(store: Storage, table: Table, *, deep=False):
     with store.open(store.name(table.uid.hex, "stock")) as file:
         actual = Table.parse(read_tables(file, table.size), table.size, stock=True)
         require(actual == table, "初始 GPT 与本次演练不符")
         for offset, data in sentinels(table):
             require(read_at(file, offset, len(data)) == data, "原厂模拟盘样本发生变化")
+        if deep:
+            scan_allocated(file, table.size, sentinels(table))
     return actual
 
 
@@ -140,7 +142,7 @@ class Transaction:
                 yield Delta(p.last*BLOCK, bytes(BLOCK), bytes(BLOCK), "guard", p.name + " 尾部")
 
     def _prepare(self):
-        original = self.work.original
+        original = check_original(self.store, self.work.original, deep=True)
         self.store.store_once(self.backup, original.pack())
         if not self.store.exists(self.trial):
             with self.store.open(self.store.name(original.uid.hex, "stock")) as src:
@@ -182,10 +184,16 @@ class Transaction:
                         d.label == "固定分区边界" for d in self.deltas),
                     payloads={n: digest(obj) for n, obj in self.volumes.items()})
 
+    def _scan(self):
+        with self.store.open(self.trial) as reader:
+            return scan_allocated(reader, self.work.target.size, ((d.offset, d.after) for d in self.deltas))
+
     def verify_complete(self):
-        check_original(self.store, self.work.original)
+        check_original(self.store, self.work.original, deep=True)
         with self.store.open(self.trial) as file:
-            return self._verify(file, len(self.stages))
+            report = self._verify(file, len(self.stages))
+        report["scan"] = self._scan()
+        return report
 
     def advance(self, count):
         """Run and read back one stage. The caller checkpoints count+1 afterwards."""
@@ -201,6 +209,12 @@ class Transaction:
                 for d in writes:
                     write_at(file, d.offset, d.after)
                 durable(file)
+            if key in ("verify", "activate"):
+                coverage = self._scan()
             if key == "activate":
+                check_original(self.store, self.work.original, deep=True)
                 self.store.store_once(self.choice, self.activation)
-            return self._verify(file, count+1)
+            result = self._verify(file, count+1)
+            if key in ("verify", "activate"):
+                result["scan"] = coverage
+            return result
