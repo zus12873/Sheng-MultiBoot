@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Sheng MultiBoot · 首装演练</title>
+  <link rel="icon" href="artwork/avatar.jpg">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body data-theme="light">
+  <div class="wall" aria-hidden="true"><img src="artwork/wallpaper.jpg" alt=""></div>
+  <header>
+    <button class="brand" data-action="credits" aria-label="幻梦OuO · 关于与鸣谢">
+      <img src="artwork/avatar.jpg" alt="" width="50" height="50">幻梦OuO
+    </button>
+    <ol class="steps glass" aria-label="首装流程">
+      <li aria-current="step">首装规划</li><li>核对方案</li><li>安装演练</li>
+    </ol>
+    <aside class="glass tools">
+      <span class="flag" title="仅写入电脑上的模拟文件">模拟盘</span>
+      <button id="theme" data-action="theme" aria-label="切换日间或夜间主题"></button>
+      <button data-action="exit" aria-label="结束会话" title="结束会话">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.5 5a9 9 0 1 0 11 0"/></svg>
+      </button>
+    </aside>
+  </header>
+  <main id="page" aria-labelledby="title">
+    <h1 id="title">正在读取模拟盘</h1>
+    <noscript>请在启用了 JavaScript 的浏览器中打开本机页面。</noscript>
+  </main>
+  <div role="status" aria-live="polite" id="notice" hidden></div>
+  <dialog id="dialog" class="glass" aria-labelledby="dialogTitle">
+    <div id="sheet"></div>
+  </dialog>
+  <template id="marks">
+  <svg class="hyperos" viewBox="0 0 48 48" aria-hidden="true"><path d="M9 13h15q7 0 7 7v15h-5V21q0-3-3-3h-9v17H9Zm8 8h5v14h-5Zm18-8h5v22h-5Z"/></svg>
+  <svg class="macos" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 14c-.5-5 3.9-9.5 8.7-10-0.2 5.4-4.3 9.8-8.7 10ZM39 18c-5.7 3.4-6 11.6 1 15a25 25 0 0 1-5.5 8.8c-3.8 3.7-6.1.1-10.3.1s-6.3 3.5-10-.1C7 34.4 4.8 21.1 12.1 16.5c5.6-3.8 9.1-.1 12.3-.1 3 0 9.1-5.1 14.6 1.6Z"/></svg>
+  <svg class="windows" viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="1.6"/><rect x="26" y="2" width="20" height="20" rx="1.6"/><rect x="2" y="26" width="20" height="20" rx="1.6"/><rect x="26" y="26" width="20" height="20" rx="1.6"/></svg>
+ </template>
+</body>
+</html>
