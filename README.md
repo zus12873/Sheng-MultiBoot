@@ -65,8 +65,8 @@ ESP 为 1 GiB。带 Windows 的双系统预留 9 GiB 暂存区。三系统第 32
 
 ## 鸣谢
 
-特别感谢 **[yzddmr6](https://github.com/yzddmr6)** 创建 [onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos)。电脑只运行一条命令、在平板核对布局和长按确认、断点恢复的交互参考了该项目的[安装说明](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/8ba1bacd308cd8c9f370867ffa0f331450a854c4/docs/INSTALL.md)。该项目使用独立安装环境，本版本使用 ADB 转发电脑上的演练服务。切勿混用安装镜像。
-
 感谢 [SharkyWoA-sheng](https://github.com/SharkyWoA/SharkyWoA-sheng) 提供的平台分区规则与启动菜单基础。感谢「幻梦OuO」提供壁纸和头像。代码采用 [GNU AGPL v3](LICENSE)，详见 [来源与说明](NOTICE.md)。
+
+感谢 [yzddmr6](https://github.com/yzddmr6) 的 [onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos) 在[首装交互流程](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/8ba1bacd308cd8c9f370867ffa0f331450a854c4/docs/INSTALL.md)上的启发（单命令入口、保留/清空提示、长按 2 秒确认与中断续跑）。本项目未移植其代码或镜像，切勿混用安装镜像。
 
 > **分发声明：请勿将本项目及其发布文件发布或转载至酷安，严禁使用任何中国的网盘进行分发。**
